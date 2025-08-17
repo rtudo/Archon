@@ -558,21 +558,29 @@ export const DocsTab = ({
   const [progressItems, setProgressItems] = useState<CrawlProgressData[]>([]);
   const { showToast } = useToast();
 
-  // Load project documents from the project data
+  // Load project documents from the API
   const loadProjectDocuments = async () => {
-    if (!project?.id || !project.docs) return;
+    if (!project?.id) return;
     
     try {
       setLoading(true);
       
-      // Use the docs directly from the project data
-      const projectDocuments: ProjectDoc[] = project.docs.map((doc: any) => ({
+      // Fetch documents from API
+      const response = await fetch(`/api/projects/${project.id}/docs`);
+      if (!response.ok) {
+        throw new Error('Failed to fetch documents');
+      }
+      
+      const data = await response.json();
+      const projectDocuments: ProjectDoc[] = (data.documents || []).map((doc: any) => ({
         id: doc.id,
         title: doc.title || 'Untitled Document',
         created_at: doc.created_at,
         updated_at: doc.updated_at,
         content: doc.content,
-        document_type: doc.document_type || 'document'
+        document_type: doc.document_type || 'document',
+        tags: doc.tags || [],
+        author: doc.author
       }));
       
       setDocuments(projectDocuments);
@@ -582,7 +590,7 @@ export const DocsTab = ({
         setSelectedDocument(projectDocuments[0]);
       }
       
-      console.log(`Loaded ${projectDocuments.length} documents from project data`);
+      console.log(`Loaded ${projectDocuments.length} documents from API`);
     } catch (error) {
       console.error('Failed to load documents:', error);
       showToast('Failed to load documents', 'error');
@@ -601,15 +609,28 @@ export const DocsTab = ({
     try {
       setIsSaving(true);
       
-      // Create a new document with a unique ID
-      const newDocument: ProjectDoc = {
-        id: `doc-${Date.now()}`,
-        title: template.name,
-        content: template.content,
-        document_type: template.document_type,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString()
-      };
+      // Call API to create document in backend
+      const response = await fetch(`/api/projects/${project.id}/docs`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          document_type: template.document_type,
+          title: template.name,
+          content: template.content,
+          tags: [],
+          author: 'User'
+        })
+      });
+
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.detail?.error || 'Failed to create document');
+      }
+
+      const result = await response.json();
+      const newDocument: ProjectDoc = result.document;
       
       // Add to documents list
       setDocuments(prev => [...prev, newDocument]);
@@ -636,11 +657,27 @@ export const DocsTab = ({
     try {
       setIsSaving(true);
       
-      // Update the document in local state
-      const updatedDocument = { 
-        ...selectedDocument, 
-        updated_at: new Date().toISOString() 
-      };
+      // Call API to update document in backend
+      const response = await fetch(`/api/projects/${project.id}/docs/${selectedDocument.id}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          title: selectedDocument.title,
+          content: selectedDocument.content,
+          tags: selectedDocument.tags || [],
+          author: selectedDocument.author || 'User'
+        })
+      });
+
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.detail?.error || 'Failed to save document');
+      }
+
+      const result = await response.json();
+      const updatedDocument = result.document;
       
       setDocuments(prev => prev.map(doc => 
         doc.id === selectedDocument.id ? updatedDocument : doc
@@ -939,6 +976,16 @@ export const DocsTab = ({
                 onSelect={setSelectedDocument}
                 onDelete={async (docId) => {
                   try {
+                    // Call API to delete document from backend
+                    const response = await fetch(`/api/projects/${project.id}/docs/${docId}`, {
+                      method: 'DELETE',
+                    });
+
+                    if (!response.ok) {
+                      const error = await response.json();
+                      throw new Error(error.detail?.error || 'Failed to delete document');
+                    }
+
                     // Remove from local state
                     setDocuments(prev => prev.filter(d => d.id !== docId));
                     if (selectedDocument?.id === docId) {
@@ -946,7 +993,11 @@ export const DocsTab = ({
                     }
                     showToast('Document deleted', 'success');
                   } catch (error) {
-                    showToast('Failed to delete document', 'error');
+                    console.error('Failed to delete document:', error);
+                    showToast(
+                      error instanceof Error ? error.message : 'Failed to delete document',
+                      'error'
+                    );
                   }
                 }}
                 isDarkMode={isDarkMode}
@@ -980,16 +1031,32 @@ export const DocsTab = ({
                 try {
                   setIsSaving(true);
                   
-                  // Update document with timestamp
-                  const docWithTimestamp = {
-                    ...updatedDocument,
-                    updated_at: new Date().toISOString()
-                  };
+                  // Call API to update document in backend
+                  const response = await fetch(`/api/projects/${project.id}/docs/${updatedDocument.id}`, {
+                    method: 'PUT',
+                    headers: {
+                      'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                      title: updatedDocument.title,
+                      content: updatedDocument.content,
+                      tags: updatedDocument.tags || [],
+                      author: updatedDocument.author || 'User'
+                    })
+                  });
+
+                  if (!response.ok) {
+                    const error = await response.json();
+                    throw new Error(error.detail?.error || 'Failed to save document');
+                  }
+
+                  const result = await response.json();
+                  const savedDocument = result.document;
                   
-                  // Update local state
-                  setSelectedDocument(docWithTimestamp);
+                  // Update local state with server response
+                  setSelectedDocument(savedDocument);
                   setDocuments(prev => prev.map(doc => 
-                    doc.id === updatedDocument.id ? docWithTimestamp : doc
+                    doc.id === updatedDocument.id ? savedDocument : doc
                   ));
                   
                   console.log('Document saved via MilkdownEditor');
